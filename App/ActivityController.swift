@@ -18,6 +18,7 @@ final class ActivityController {
     private var tries = 0
     private var retry: Task<Void, Never>?
     private var foothold: NSPanel?
+    private var renewal: Task<Void, Never>?
     /// What should be on screen now, whoever draws it.
     private(set) var current: AgentActivity.ContentState?
 
@@ -86,8 +87,9 @@ final class ActivityController {
 
     private func letGo() {
         retry?.cancel()
+        renewal?.cancel()
         foothold?.orderOut(nil)
-        (retry, foothold, tries) = (nil, nil, 0)
+        (retry, renewal, foothold, tries) = (nil, nil, nil, 0)
     }
 
     /// A speck of black in the camera's black area, or in the corner of a screen without one.
@@ -111,6 +113,7 @@ final class ActivityController {
     /// Opens macOS's island for three seconds. An alert is the only way an app can do that, so send a silent one.
     func open() {
         guard let activity, let state = last, !closing else { return }
+        renewal?.cancel()
         // Closing it takes a new Live Activity, which needs this.
         if foothold == nil { foothold = Self.makeFoothold() }
         let previous = chain
@@ -135,6 +138,19 @@ final class ActivityController {
             }
         } catch {
             log.error("Couldn't close the island early: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Replaces the closed island with a new one, which macOS puts beside the menu bar icons.
+    func renew() {
+        // A request may be open right now.
+        guard activity != nil, last?.request == nil, foothold == nil, !closing else { return }
+        foothold = Self.makeFoothold()
+        renewal = Task {
+            try? await Task.sleep(for: .seconds(0.4))
+            guard !Task.isCancelled else { return }
+            // A request that has come in since is open now, and replacing the island would close it.
+            if last?.request == nil { shut() } else { letGo() }
         }
     }
 

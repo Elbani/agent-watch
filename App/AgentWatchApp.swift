@@ -115,12 +115,17 @@ final class AppModel {
         }
         hover.onOpen = { [activity] in activity.open() }
         hover.onClose = { [activity] now in now ? activity.shut() : activity.leave() }
+        hover.onMoved = { [activity] in activity.renew() }
         indicator.start()
         noticeFront(NSWorkspace.shared.menuBarOwningApplication)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                           object: nil, queue: .main) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated { self?.noticeFront(app) }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.keepOpen == true { self?.changed(false) } }
         }
         store.onChange = { [weak self] alert in self?.changed(alert) }
         do {
@@ -206,19 +211,22 @@ final class AppModel {
     private func changed(_ alert: Bool) {
         // When Agent Watch draws the island, Apple's alert would be hidden or in the way, so only play a sound.
         let ours = drawsIsland
-        activity.sync(store, alert: alert && !ours, reserve: keepOpen)
+        activity.sync(store, alert: alert && !ours, reserve: staysOpen)
         if alert && ours { NSSound(named: "Glass")?.play() }
         if activityProblem != activity.problem { activityProblem = activity.problem }
         updateIsland()
     }
 
     private func updateIsland() {
-        island.show(drawsIsland ? activity.current : nil, pinned: keepOpen,
-                    detached: keepOpen && !restricted && activity.problem == nil)
+        island.show(drawsIsland ? activity.current : nil, pinned: staysOpen,
+                    detached: staysOpen && !restricted && activity.problem == nil)
         hover.watch(drawsIsland ? nil : activity.current)
     }
 
-    private var drawsIsland: Bool { keepOpen || restricted || activity.problem != nil }
+    private var drawsIsland: Bool { staysOpen || restricted || activity.problem != nil }
+
+    /// On a monitor the card would cover other windows for good, so macOS's island is used there, which opens on hover.
+    private var staysOpen: Bool { keepOpen && NSScreen.screens.contains { $0.auxiliaryTopLeftArea != nil } }
 
     func close() async {
         store.save()

@@ -376,6 +376,14 @@ check("it closes once the pointer has gone", !look(6.8, island: false, card: fal
 check("a click is left to macOS until the pointer has gone", !look(7) && look(7.2) && !look(7.3, pressed: true) && !look(9)
       && !look(9.1, island: false, card: false) && !look(9.2) && look(9.4))
 
+let beside = NSRect(x: 1148, y: 1050, width: 16, height: 30)
+check("on a monitor, the island is to the left of the marker", IslandMarker.island(marker: beside, learned: nil) == NSRect(x: 1032.5, y: 1050, width: 108, height: 30))
+check("or where a card has shown it to be", IslandMarker.island(marker: beside, learned: -120).midX == 1028)
+check("the marker only moves if the island was elsewhere", !IslandMarker.isElsewhere(-61.5) && !IslandMarker.isElsewhere(-66) && IslandMarker.isElsewhere(-136))
+var sound = SoundStart()
+check("a short sound isn't something playing", !sound.look(playing: true, at: shown) && !sound.look(playing: true, at: shown + 2) && !sound.look(playing: false, at: shown + 3) && !sound.look(playing: true, at: shown + 4))
+check("a longer one is, once", sound.look(playing: true, at: shown + 7.5) && !sound.look(playing: true, at: shown + 9))
+
 let risky = RiskyStart(defaults: choices, system: "test")
 check("a start that crashed is tried once more, then left out", risky.begin() && risky.begin() && !risky.begin())
 check("until macOS changes", RiskyStart(defaults: choices, system: "next").begin())

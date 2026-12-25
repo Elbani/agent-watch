@@ -14,7 +14,8 @@ See every Claude Code session in the Mac's Dynamic Island, and answer permission
 - **Tells you what finished while you were away.** A finished agent stays in the island, with the time and the chat's title,
   until you click it or choose **Clear Finished**. One that was stopped by an error is red and says why.
 - **Makes room for others.** When macOS needs the space around the camera, the island moves beside it.
-- **Stays open if you like.** Turn on **Keep Island Open** for a card below the menu bar that's always there.
+- **Stays open if you like.** Turn on **Keep Island Open** for a card below the menu bar that's always there. On a monitor,
+  with the lid closed, the island still opens on hover instead.
 - **Private.** Nothing about your sessions leaves your Mac. Once a day the app asks GitHub whether there's a new version,
   unless you turn off **Check for Updates**.
 
@@ -43,7 +44,8 @@ cd agent-watch
 
 ## Use
 
-- **Hover over the island** to open it. Click a session to go to its app.
+- **Hover over the island** to open it. Click a session to go to its app. On a monitor, with the lid closed, macOS puts the
+  island beside the menu bar icons, and it opens as a card below.
 - **Click the menu bar icon** for every open session. It turns into a raised hand when an agent needs you.
 - **Open at Login** and **Keep Island Open** are in the ⋯ menu there. Clicking the empty space in the card that
   **Keep Island Open** shows turns it off again.
