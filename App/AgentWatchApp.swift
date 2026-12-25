@@ -29,6 +29,7 @@ final class AppModel {
         }
     }
     @ObservationIgnored private var nextCheck = Date.distantPast
+    @ObservationIgnored let notice = UpdateNotice()
     private var listenError: String?
     private var settingsError: String?
     private var activityProblem: String?
@@ -156,7 +157,9 @@ final class AppModel {
         Task { [weak self] in
             do {
                 let found = try await UpdateCheck.newer()
-                if let self, checksForUpdates { update = found }
+                guard let self, checksForUpdates else { return }
+                update = found
+                await notice.tell(found)
             } catch {
                 // Probably offline, so try again sooner.
                 self?.nextCheck = Date() + 3600
@@ -244,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let twins = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier!)
         guard twins.count < 2 else { return NSApp.terminate(nil) }
+        model.notice.start()
         model.review = { [weak self] in self?.show() }
         model.start()
         if !model.connected { show() }

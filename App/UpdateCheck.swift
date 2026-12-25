@@ -19,9 +19,15 @@ enum UpdateCheck {
 
     static func release(in data: Data, newerThan version: String) -> Release? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tag = json["tag_name"] as? String,
-              let page = (json["html_url"] as? String).flatMap(URL.init), page.scheme == "https", page.host() == "github.com" else { return nil }
+              let page = page(json["html_url"] as? String) else { return nil }
         let found = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         return isNewer(found, than: version) ? Release(version: found, page: page) : nil
+    }
+
+    /// Only pages on GitHub are ever opened.
+    static func page(_ link: String?) -> URL? {
+        guard let url = link.flatMap(URL.init), url.scheme == "https", url.host() == "github.com" else { return nil }
+        return url
     }
 
     static func isNewer(_ a: String, than b: String) -> Bool {

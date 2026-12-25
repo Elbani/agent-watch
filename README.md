@@ -17,7 +17,7 @@ See every Claude Code session in the Mac's Dynamic Island, and answer permission
 - **Stays open if you like.** Turn on **Keep Island Open** for a card below the menu bar that's always there. On a monitor,
   with the lid closed, the island still opens on hover instead.
 - **Private.** Nothing about your sessions leaves your Mac. Once a day the app asks GitHub whether there's a new version,
-  unless you turn off **Check for Updates**.
+  and tells you with a notification. Turn that off with **Check for Updates** in the ⋯ menu.
 
 ## Install
 

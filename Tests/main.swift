@@ -262,6 +262,7 @@ func release(_ page: String) -> UpdateCheck.Release? {
     UpdateCheck.release(in: Data(#"{"tag_name":"v9.0","html_url":"\#(page)"}"#.utf8), newerThan: "1.0")
 }
 check("an update only leads to GitHub", release("https://github.com/a/b")?.version == "9.0" && release("https://example.com/") == nil && release("file:///tmp/x") == nil)
+check("so does its notification", UpdateCheck.page("https://github.com/a/b") != nil && UpdateCheck.page("http://github.com/a") == nil && UpdateCheck.page(nil) == nil)
 
 func inline(_ tool: String, _ input: [String: Any]) -> Bool { ToolSummary(tool: tool, input: input).canAllowInline }
 check("short command can be allowed in the island", inline("Bash", ["command": "npm test -- payments"]))
