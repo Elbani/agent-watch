@@ -12,8 +12,6 @@ struct AgentActivity: ActivityAttributes {
         var working: Int
         /// Widens the real island, so macOS moves menu bar icons out of the way of the always-open card on top of it.
         var reserve = false
-        /// The pointer has left the open island. macOS keeps it open a little longer, so show it as small as when closed.
-        var small = false
         var request: Request?
 
         var count: String { total == 1 ? "1 agent" : "\(total) agents" }

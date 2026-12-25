@@ -20,11 +20,7 @@ struct AgentLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) { IslandLeading(state: state, expanded: false, size: 12 * IslandDetails.scale) }
                 DynamicIslandExpandedRegion(.trailing) { IslandTrailing(state: state, expanded: false, size: 12 * IslandDetails.scale) }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if state.small {
-                        Color.clear.frame(width: 220, height: 0)
-                    } else {
-                        opened(state).padding(.top, 10).frame(width: (IslandDetails.width - 2 * IslandDetails.margin) * IslandDetails.scale)
-                    }
+                    opened(state).padding(.top, 10).frame(width: (IslandDetails.width - 2 * IslandDetails.margin) * IslandDetails.scale)
                 }
             } compactLeading: {
                 // At least as wide as the open island, so opening it never covers menu bar icons.
@@ -36,7 +32,7 @@ struct AgentLiveActivity: Widget {
             }
             // The island's corners are very round, so content has to stay well clear of them.
             .contentMargins(.horizontal, IslandDetails.margin * IslandDetails.scale, for: .expanded)
-            .contentMargins(.bottom, state.small ? 0 : 22, for: .expanded)
+            .contentMargins(.bottom, 22, for: .expanded)
             .widgetURL(Self.show)
         }
     }

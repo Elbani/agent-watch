@@ -12,8 +12,6 @@ final class ActivityController {
     private var last: AgentActivity.ContentState?
     private var chain: Task<Void, Never>?
     private var closing = false
-    private var small = false
-    private var restore: Task<Void, Never>?
     /// When the next finished session should leave the island.
     private(set) var expires: Date?
     private(set) var problem: String?
@@ -40,8 +38,6 @@ final class ActivityController {
         }
         var state = Self.state(sessions.map(store.row), store.requests.first)
         state.reserve = reserve
-        if alert { small = false }
-        state.small = small
         current = state
         if let activity, activity.activityState == .active || activity.activityState == .stale {
             guard state != last || alert else { return }
@@ -117,37 +113,36 @@ final class ActivityController {
 
     /// Opens macOS's island for three seconds. An alert is the only way an app can do that, so send a silent one.
     func open() {
-        restore?.cancel()
-        small = false
-        guard let state = last else { return }
-        push(state, alert: AlertConfiguration(title: "\(state.count)", body: "\(state.headline)", sound: .named("Silence.caf")))
-    }
-
-    /// Makes the open island look closed at once, until macOS really closes it.
-    func shrink() {
-        guard let state = last else { return }
-        small = true
-        push(state)
-        restore?.cancel()
-        restore = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3.2))
-            guard let self, !Task.isCancelled else { return }
-            small = false
-            if let last { push(last) }
-        }
-    }
-
-    private func push(_ new: AgentActivity.ContentState, alert: AlertConfiguration? = nil) {
-        guard let activity, !closing else { return }
-        var state = new
-        state.small = small
-        last = state
+        guard let activity, let state = last, !closing else { return }
+        // Closing it takes a new Live Activity, which needs this.
+        if foothold == nil { foothold = Self.makeFoothold() }
         let previous = chain
+        let alert = AlertConfiguration(title: "\(state.count)", body: "\(state.headline)", sound: .named("Silence.caf"))
         chain = Task {
             await previous?.value
             await activity.update(ActivityContent(state: state, staleDate: nil), alertConfiguration: alert)
         }
     }
+
+    /// macOS won't close its island before the three seconds are over. But it turns into a new one at once, so replace it.
+    /// The new one has to come first, or the menu bar icons would move. If that fails, macOS closes the old one in time.
+    func shut() {
+        defer { letGo() }
+        guard let old = activity, let state = last, !closing else { return }
+        do {
+            activity = try Activity.request(attributes: AgentActivity(), content: ActivityContent(state: state, staleDate: nil))
+            let previous = chain
+            chain = Task {
+                await previous?.value
+                await old.end(nil, dismissalPolicy: .immediate)
+            }
+        } catch {
+            log.error("Couldn't close the island early: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Leaves the open island to macOS.
+    func leave() { letGo() }
 
     /// Takes the island down before the app quits. Otherwise it would stay on screen, still counting.
     func close() async {
@@ -158,8 +153,6 @@ final class ActivityController {
 
     private func end() {
         letGo()
-        restore?.cancel()
-        small = false
         guard let activity else { return }
         self.activity = nil
         last = nil

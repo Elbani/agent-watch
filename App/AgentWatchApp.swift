@@ -92,7 +92,7 @@ final class AppModel {
             self?.hover.indicator = $0
         }
         hover.onOpen = { [activity] in activity.open() }
-        hover.onClose = { [activity] in activity.shrink() }
+        hover.onClose = { [activity] now in now ? activity.shut() : activity.leave() }
         indicator.start()
         noticeFront(NSWorkspace.shared.menuBarOwningApplication)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,

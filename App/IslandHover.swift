@@ -5,7 +5,8 @@ import AppKit
 final class IslandHover {
     /// Time to open the island, or to keep it open.
     var onOpen: () -> Void = {}
-    var onClose: () -> Void = {}
+    /// True if it should close now, or false after a click, when macOS decides.
+    var onClose: (Bool) -> Void = { _ in }
     /// The microphone's island may be in the middle, with this one as a circle on its right.
     var indicator = false
     /// Alerts keep macOS's island open for three seconds each.
@@ -44,8 +45,7 @@ final class IslandHover {
             onOpen()
         } else if opened != nil {
             opened = nil
-            // After a click macOS decides, so leave what it shows alone.
-            if !rest.blocked { onClose() }
+            onClose(!rest.blocked)
         }
     }
 }
