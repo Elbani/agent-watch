@@ -11,6 +11,8 @@ struct ContentView: View {
                 Spacer()
                 Menu {
                     Toggle("Keep Island Open", isOn: Bindable(model).keepOpen)
+                    if let front = model.front { Toggle("Only a Ring in \(front.name)", isOn: Bindable(model).compactInFront) }
+                    Toggle("Open at Login", isOn: Bindable(model).openAtLogin)
                     Divider()
                     if model.connected { Button("Disconnect Claude Code") { model.disconnect() } }
                     Button("Quit Agent Watch") { NSApp.terminate(nil) }
@@ -27,9 +29,10 @@ struct ContentView: View {
                 empty
             } else {
                 VStack(spacing: 0) {
-                    ForEach(model.store.sessions) { session in
-                        if session.id != model.store.sessions.first?.id { Divider().padding(.leading, 50) }
-                        Button { model.open(session.id) } label: { SessionRow(row: session.row).padding(10).contentShape(.rect) }
+                    let sessions = model.store.sorted
+                    ForEach(sessions) { session in
+                        if session.id != sessions.first?.id { Divider().padding(.leading, 50) }
+                        Button { model.open(session.id) } label: { SessionRow(row: model.store.row(for: session)).padding(10).contentShape(.rect) }
                             .buttonStyle(PressStyle()).help(session.folder)
                     }
                 }
@@ -43,6 +46,7 @@ struct ContentView: View {
         }
         .padding(14)
         .frame(width: 340)
+        .onAppear { model.refreshLogin() }
         .alert("Add hooks to Claude Code?", isPresented: $confirmingConnect) {
             Button("Add Hooks") { model.connect() }
             Button("Cancel", role: .cancel) {}

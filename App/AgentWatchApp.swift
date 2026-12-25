@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 @main
@@ -25,13 +26,47 @@ final class AppModel {
     @ObservationIgnored private let activity = ActivityController()
     @ObservationIgnored private let server = HookServer()
     @ObservationIgnored private let island = FallbackIsland()
+    @ObservationIgnored private let indicator = IndicatorMonitor()
     @ObservationIgnored private var restricted = false
+    /// The app whose menus are in the menu bar.
+    private(set) var front: (id: String, name: String)?
+    var compactInFront = false {
+        didSet {
+            island.compact = compactInFront
+            if let front, CompactApps.contains(front.id) != compactInFront { CompactApps.set(front.id, compactInFront) }
+        }
+    }
     /// Apple's island can't be pinned open, so while this is on Agent Watch draws the island itself.
     var keepOpen = UserDefaults.standard.object(forKey: "keepOpen") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(keepOpen, forKey: "keepOpen")
             changed(false)
         }
+    }
+    var openAtLogin = SMAppService.mainApp.status == .enabled {
+        didSet {
+            guard openAtLogin != (SMAppService.mainApp.status == .enabled) else { return }
+            do {
+                if openAtLogin { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                settingsError = nil
+            } catch {
+                settingsError = "Couldn't change Open at Login: \(error.localizedDescription)"
+            }
+            if openAtLogin, SMAppService.mainApp.status == .requiresApproval {
+                settingsError = Self.approveLogin
+                SMAppService.openSystemSettingsLoginItems()
+            }
+            // It can also be switched off in System Settings, which wins.
+            let actual = SMAppService.mainApp.status == .enabled
+            if openAtLogin != actual { openAtLogin = actual }
+        }
+    }
+    private static let approveLogin = "To open Agent Watch at login, turn it on under Login Items in System Settings."
+    /// It may have been changed in System Settings since.
+    func refreshLogin() {
+        let actual = SMAppService.mainApp.status == .enabled
+        if openAtLogin != actual { openAtLogin = actual }
+        if actual, settingsError == Self.approveLogin { settingsError = nil }
     }
     @ObservationIgnored var review: () -> Void = {}
     @ObservationIgnored private var timer: Timer?
@@ -50,6 +85,14 @@ final class AppModel {
                 self?.updateIsland()
             }
         }
+        indicator.onChange = { [weak self] in self?.island.indicator = $0 }
+        indicator.start()
+        noticeFront(NSWorkspace.shared.menuBarOwningApplication)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { self?.noticeFront(app) }
+        }
         store.onChange = { [weak self] alert in self?.changed(alert) }
         do {
             try HookInstaller.prepare()
@@ -62,6 +105,13 @@ final class AppModel {
         timer = .scheduledTimer(withTimeInterval: 15, repeats: true) { [store] _ in
             MainActor.assumeIsolated { store.prune() }
         }
+    }
+
+    private func noticeFront(_ app: NSRunningApplication?) {
+        // Apps without a Dock icon, such as this one, leave the other app's menus where they are.
+        guard let app, app.activationPolicy == .regular, let id = app.bundleIdentifier else { return }
+        front = (id, app.localizedName ?? "This App")
+        compactInFront = CompactApps.contains(id)
     }
 
     /// Brings forward the app a session runs in, or this app's window if that can't be found.

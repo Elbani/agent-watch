@@ -116,6 +116,24 @@ MainActor.assumeIsolated {
         spin { !p.isRunning }
     }
     do {
+        func tell(_ id: String, _ name: String) {
+            let (p, _) = send(["session_id": id, "cwd": "/tmp/shop", "hook_event_name": name])
+            spin { !p.isRunning }
+        }
+        @MainActor func shown(_ later: TimeInterval) -> [String] {
+            store.recent(at: Date() + later).map(\.id).filter { ["idle", "over", "busy"].contains($0) }
+        }
+        tell("idle", "SessionStart")
+        check("an unused session isn't listed", !store.sessions.contains { $0.id == "idle" })
+        tell("over", "UserPromptSubmit"); tell("over", "Stop"); tell("busy", "UserPromptSubmit")
+        spin(0.2) { false }
+        check("a session that just finished stays in the island", shown(0) == ["busy", "over"])
+        check("then it goes, even while another works", shown(SessionStore.linger + 1) == ["busy"])
+        check("the full list keeps every open session", ["over", "busy"].allSatisfy { id in store.sorted.contains { $0.id == id } })
+        ["idle", "over", "busy"].forEach { tell($0, "SessionEnd") }
+        spin(0.2) { false }
+    }
+    do {
         let (p, out) = send(ask("AskUserQuestion", [:]))
         spin { !p.isRunning }
         check("questions stay in the terminal", text(out).isEmpty && store.sessions.first?.status == .question)
@@ -149,10 +167,18 @@ let transcript = work.appending(path: "chat.jsonl")
 try Data(#"{"type":"custom-title","customTitle":"Soda prices"}\#n{"type":"ai-title","aiTitle":"Generated"}\#n{"type":"user"}\#n"#.utf8).write(to: transcript)
 check("a chosen title beats a generated one", ChatTitle.read(transcript.path) == "Soda prices")
 MainActor.assumeIsolated {
+    for id in ["i", "j"] {
+        let (p, _) = send(["session_id": id, "cwd": "/tmp/same", "transcript_path": id == "i" ? transcript.path : "", "hook_event_name": "UserPromptSubmit"])
+        spin { !p.isRunning && store.sessions.contains { $0.id == id } }
+        if id == "i" { check("a session on its own shows its folder", store.sessions.last.map(store.name) == "same") }
+    }
+    check("sessions sharing a folder show their titles", store.sessions.first { $0.id == "i" }.map(store.name) == "Soda prices")
+}
+MainActor.assumeIsolated {
     let folder = "/Users/me/Library/Application Support/Claude/scratch-workspaces/a/b/scratch-2026-12-25-025722"
     let (p, _) = send(["session_id": "h", "cwd": folder, "transcript_path": transcript.path, "hook_event_name": "UserPromptSubmit"])
     spin { !p.isRunning && store.sessions.contains { $0.id == "h" } }
-    check("a chat without a project shows its title", store.sessions.first { $0.id == "h" }?.name == "Soda prices")
+    check("a chat without a project shows its title", store.sessions.first { $0.id == "h" }.map(store.name) == "Soda prices")
 }
 
 let settings = work.appending(path: "settings.json")
@@ -179,6 +205,45 @@ try HookInstaller.uninstall()
 check("entries without hooks are kept", compact(read()) == odd)
 try Data("{ broken".utf8).write(to: settings)
 check("a broken settings file is left alone", (try? HookInstaller.install()) == nil && read() == "{ broken")
+
+var clicks = ClickGuard()
+let shown = Date()
+clicks.moved(to: "below the menu bar", at: shown)
+check("a click just after the card appears is ignored", !clicks.accepts(at: shown + 0.9) && clicks.accepts(at: shown + 1.1))
+clicks.moved(to: "below the menu bar", at: shown + 5)
+check("an update that moves nothing doesn't block clicks", clicks.accepts(at: shown + 5.1))
+clicks.moved(to: nil, at: shown + 6)
+check("a hidden card takes no clicks", !clicks.accepts(at: shown + 9))
+clicks.moved(to: "below the menu bar", at: shown + 10)
+check("a card that comes back waits again", !clicks.accepts(at: shown + 10.5) && clicks.accepts(at: shown + 11.1))
+
+try MainActor.assumeIsolated {
+    let late = work.appending(path: "late.jsonl")
+    try Data(#"{"type":"user"}\#n"#.utf8).write(to: late)
+    func tell(_ name: String) {
+        let (p, _) = send(["session_id": "late", "hook_event_name": name, "cwd": "/tmp/late", "transcript_path": late.path, "tool_name": "Read"])
+        spin { !p.isRunning }
+    }
+    @MainActor func title() -> String? { store.sessions.first { $0.id == "late" }?.title }
+    tell("UserPromptSubmit")
+    try Data(#"{"type":"ai-title","aiTitle":"Late title"}\#n"#.utf8).write(to: late)
+    tell("PreToolUse")
+    let listed = store.sessions.contains { $0.id == "late" }, early = title()
+    check("a missing title isn't looked for on every event", listed && early == nil)
+    tell("Stop")
+    let found = title()
+    check("a late title is found when the agent stops", found == "Late title")
+}
+
+let choices = UserDefaults(suiteName: "local.agentwatch.tests")!
+choices.removePersistentDomain(forName: "local.agentwatch.tests")
+check("only apps with many menus start with a ring", CompactApps.contains("com.jetbrains.intellij", in: choices)
+      && !CompactApps.contains("com.apple.finder", in: choices))
+CompactApps.set("com.jetbrains.intellij", false, in: choices)
+CompactApps.set("com.apple.finder", true, in: choices)
+check("the choice for an app is kept", !CompactApps.contains("com.jetbrains.intellij", in: choices)
+      && CompactApps.contains("com.jetbrains.goland", in: choices) && CompactApps.contains("com.apple.finder", in: choices))
+choices.removePersistentDomain(forName: "local.agentwatch.tests")
 
 print(failures == 0 ? "All passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

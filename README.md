@@ -2,7 +2,7 @@
 
 See every Claude Code session in the Mac's Dynamic Island, and answer permission requests from there.
 
-![Agent Watch: two agents working, and one asking to run a command](docs/screenshot.png)
+![Agent Watch in the Dynamic Island: two agents at work, a third gets permission to run a command, the island moves beside the microphone dot, then goes away when all are done](docs/demo.gif)
 
 *Illustration with example projects.*
 
@@ -12,7 +12,10 @@ See every Claude Code session in the Mac's Dynamic Island, and answer permission
 - **Answer without switching windows.** See the exact command an agent wants to run, then **Deny** or **Allow Once**.
 - **Click a session** to bring forward the app it runs in, such as your terminal or the Claude app.
 - **Stays open if you like.** **Keep Island Open** is on by default. macOS moves menu bar icons aside to make room.
-- **Out of the way when idle.** The island disappears 20 seconds after every agent is done.
+- **Out of the way when idle.** A finished agent leaves the island after 20 seconds, and the island goes away with the last one.
+- **Makes room for the microphone dot.** While the mic or camera is on, the island moves beside it.
+- **Stays out of your menus.** In apps with many menus, such as IntelliJ IDEA and Xcode, it shrinks to a colored ring
+  around the camera. Choose this for any other app in the ⋯ menu. Elsewhere it fades out when you use the menu bar.
 - **Private.** Nothing leaves your Mac.
 
 ## Install
@@ -40,9 +43,9 @@ cd agent-watch
 ## Use
 
 - **Hover over the island** to open it. Click a session to go to its app.
-- **Click the menu bar icon** for the full list. It turns into a raised hand when an agent needs you.
-- **Keep Island Open** is in the ⋯ menu there. Clicking the top row of the open card, or the empty space in a card
-  that hangs below the island, turns it off.
+- **Click the menu bar icon** for every open session. It turns into a raised hand when an agent needs you.
+- **Open at Login** and **Keep Island Open** are in the ⋯ menu there. Clicking the top row of the open card, or the empty space in a card
+  that hangs below the island, turns **Keep Island Open** off.
 
 ## How approvals work
 

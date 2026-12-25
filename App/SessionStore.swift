@@ -5,6 +5,7 @@ struct Session: Identifiable {
     let id: String
     var folder: String
     var title: String?
+    var titleRead = Date.distantPast
     var status: AgentActivity.Status = .working
     var detail = "Started"
     var symbol = "sparkles"
@@ -14,7 +15,7 @@ struct Session: Identifiable {
     var pid: Int32?
     /// Path of the app it runs in.
     var app: String?
-    var row: AgentActivity.Row {
+    func row(named name: String) -> AgentActivity.Row {
         let icon = switch status {
         case .working: symbol
         case .waiting: "hand.raised.fill"
@@ -24,7 +25,7 @@ struct Session: Identifiable {
         return .init(id: id, name: String(name.prefix(40)), status: status, detail: String(detail.prefix(60)), symbol: icon, app: app, since: since, until: until)
     }
     var name: String {
-        if ChatTitle.isScratch(folder) { return title ?? "Claude chat" }
+        if ChatTitle.isScratch(folder) { return "Claude chat" }
         return folder.isEmpty ? "Claude" : (folder as NSString).lastPathComponent
     }
 }
@@ -56,6 +57,28 @@ final class SessionStore {
     @ObservationIgnored var requestWait = HookInstaller.requestWait
     @ObservationIgnored var onChange: (_ newRequest: Bool) -> Void = { _ in }
 
+    /// How long a finished session stays in the island.
+    static let linger: TimeInterval = 20
+    private static let rank: [AgentActivity.Status: Int] = [.waiting: 0, .question: 1, .working: 2, .done: 3]
+
+    /// Every open session: those waiting for you first, finished ones last.
+    var sorted: [Session] {
+        sessions.sorted { (Self.rank[$0.status]!, $0.since, $0.id) < (Self.rank[$1.status]!, $1.since, $1.id) }
+    }
+
+    /// The folder's name, or the chat's title if that wouldn't tell sessions apart.
+    func name(of session: Session) -> String {
+        let shared = ChatTitle.isScratch(session.folder) || sessions.contains { $0.id != session.id && $0.name == session.name }
+        return shared ? session.title ?? session.name : session.name
+    }
+
+    func row(for session: Session) -> AgentActivity.Row { session.row(named: name(of: session)) }
+
+    /// What the island shows: sessions that are busy, waiting for you or only just finished.
+    func recent(at now: Date = Date()) -> [Session] {
+        sorted.filter { $0.status != .done || $0.until.map { now < $0 + Self.linger } == true }
+    }
+
     /// Tools that ask you something only the terminal can answer.
     private static let terminalOnly: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
 
@@ -73,10 +96,16 @@ final class SessionStore {
             return onChange(false)
         }
 
-        var session = sessions.first { $0.id == id } ?? Session(id: id, folder: "")
         let isNew = !sessions.contains { $0.id == id }
+        // Not worth listing until it's given something to do. Claude Code also keeps unused ones ready in the background.
+        if isNew && name == "SessionStart" { return connection.reply() }
+
+        var session = sessions.first { $0.id == id } ?? Session(id: id, folder: "")
         if let cwd = event["cwd"] as? String, session.folder.isEmpty { session.folder = cwd }
-        if ChatTitle.isScratch(session.folder), let transcript = event["transcript_path"] as? String {
+        // Reading it takes a moment, so while there is no title yet, don't look again on every event.
+        let look = name == "UserPromptSubmit" || name == "Stop" || session.title == nil && session.titleRead.timeIntervalSinceNow < -10
+        if look, let transcript = event["transcript_path"] as? String {
+            session.titleRead = Date()
             session.title = ChatTitle.read(transcript) ?? session.title
         }
         if let pid, pid != session.pid || session.app == nil {
@@ -108,7 +137,7 @@ final class SessionStore {
             session.status = .question; session.detail = "Question in terminal"
         case "PermissionRequest":
             isRequest = true
-            let request = PermissionRequest(sessionID: id, project: session.name, tool: tool,
+            let request = PermissionRequest(sessionID: id, project: self.name(of: session), tool: tool,
                                             input: input as NSDictionary, summary: ToolSummary(tool: tool, input: input), connection: connection,
                                             subagent: event["agent_id"] as? String)
             connection.onClose = { [weak self] in
@@ -130,7 +159,7 @@ final class SessionStore {
         if requests.contains(where: { $0.sessionID == id }) {
             session.status = .waiting; session.detail = "Waiting for you"
         }
-        if session.status != .done { session.until = nil } else if !wasDone && !isNew { session.until = session.updated }
+        if session.status != .done { session.until = nil } else if !wasDone && !isNew && name != "SessionStart" { session.until = session.updated }
         if wasDone && session.status != .done || name == "UserPromptSubmit" { session.since = Date() }
         if !isRequest { connection.reply() }
         if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i] = session } else { sessions.append(session) }

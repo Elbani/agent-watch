@@ -11,9 +11,7 @@ final class ActivityController {
     private var last: AgentActivity.ContentState?
     private var chain: Task<Void, Never>?
     private var closing = false
-    /// How long the island stays once every agent is done.
-    private static let linger: TimeInterval = 20
-    /// When it should go away. Nil while an agent is active or nothing is showing.
+    /// When the next finished session should leave the island.
     private(set) var expires: Date?
     private(set) var problem: String?
     /// What should be on screen now, whoever draws it.
@@ -26,13 +24,13 @@ final class ActivityController {
 
     func sync(_ store: SessionStore, alert: Bool, reserve: Bool) {
         guard !closing else { return }
-        let active = store.sessions.contains { $0.status != .done }
-        expires = active ? nil : store.sessions.map(\.updated).max()?.addingTimeInterval(Self.linger)
-        guard active || expires.map({ $0 > Date() }) == true else {
-            (current, expires) = (nil, nil)
+        let sessions = store.recent()
+        expires = sessions.filter { $0.status == .done }.compactMap(\.until).min()?.addingTimeInterval(SessionStore.linger)
+        guard !sessions.isEmpty else {
+            current = nil
             return end()
         }
-        var state = Self.state(store)
+        var state = Self.state(sessions.map(store.row), store.requests.first)
         state.reserve = reserve
         current = state
         if let activity, activity.activityState == .active || activity.activityState == .stale {
@@ -82,11 +80,7 @@ final class ActivityController {
         }
     }
 
-    private static func state(_ store: SessionStore) -> AgentActivity.ContentState {
-        let rank: [AgentActivity.Status: Int] = [.waiting: 0, .question: 1, .working: 2, .done: 3]
-        let rows = store.sessions.sorted { (rank[$0.status]!, $0.since, $0.id) < (rank[$1.status]!, $1.since, $1.id) }
-            .map(\.row)
-        let first = store.requests.first
+    private static func state(_ rows: [AgentActivity.Row], _ first: PermissionRequest?) -> AgentActivity.ContentState {
         let app = rows.first { $0.id == first?.sessionID }?.app
         return .init(
             sessions: Array(rows.filter { $0.id != first?.sessionID }.prefix(4)),
