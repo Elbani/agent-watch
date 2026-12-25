@@ -27,6 +27,7 @@ final class AppModel {
     @ObservationIgnored private let server = HookServer()
     @ObservationIgnored private let island = FallbackIsland()
     @ObservationIgnored private let indicator = IndicatorMonitor()
+    @ObservationIgnored private let hover = IslandHover()
     @ObservationIgnored private var restricted = false
     /// The app whose menus are in the menu bar.
     private(set) var front: (id: String, name: String)?
@@ -74,6 +75,7 @@ final class AppModel {
 
     func start() {
         activity.endLeftovers()
+        activity.onProblem = { [weak self] in self?.changed(false) }
         DecisionRouter.shared.decide = { [store] id, allow in store.click(id, allow: allow) }
         island.decide = { [store] id, allow in store.click(id, allow: allow) }
         island.unpin = { [weak self] in self?.keepOpen = false }
@@ -85,7 +87,12 @@ final class AppModel {
                 self?.updateIsland()
             }
         }
-        indicator.onChange = { [weak self] in self?.island.indicator = $0 }
+        indicator.onChange = { [weak self] in
+            self?.island.indicator = $0
+            self?.hover.indicator = $0
+        }
+        hover.onOpen = { [activity] in activity.open() }
+        hover.onClose = { [activity] in activity.shrink() }
         indicator.start()
         noticeFront(NSWorkspace.shared.menuBarOwningApplication)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
@@ -145,6 +152,7 @@ final class AppModel {
     private func updateIsland() {
         island.show(drawsIsland ? activity.current : nil, pinned: keepOpen,
                     detached: keepOpen && !restricted && activity.problem == nil)
+        hover.watch(drawsIsland ? nil : activity.current)
     }
 
     private var drawsIsland: Bool { keepOpen || restricted || activity.problem != nil }

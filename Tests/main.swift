@@ -245,5 +245,16 @@ check("the choice for an app is kept", !CompactApps.contains("com.jetbrains.inte
       && CompactApps.contains("com.jetbrains.goland", in: choices) && CompactApps.contains("com.apple.finder", in: choices))
 choices.removePersistentDomain(forName: "local.agentwatch.tests")
 
+var rest = PointerRest()
+func look(_ seconds: Double, island: Bool = true, card: Bool = true, pressed: Bool = false) -> Bool {
+    rest.look(onIsland: island, onCard: card, pressed: pressed, at: shown + seconds)
+}
+check("passing over the island doesn't open it", !look(0) && !look(0.06) && !look(0.12, island: false, card: false) && !look(0.2))
+check("resting on it does", look(0.32) && look(5))
+check("it stays open on the card, and through a slip off the edge", look(6, island: false) && look(6.1, island: false, card: false) && look(6.2, island: false) && look(6.5, island: false, card: false))
+check("it closes once the pointer has gone", !look(6.8, island: false, card: false))
+check("a click is left to macOS until the pointer has gone", !look(7) && look(7.2) && !look(7.3, pressed: true) && !look(9)
+      && !look(9.1, island: false, card: false) && !look(9.2) && look(9.4))
+
 print(failures == 0 ? "All passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)
