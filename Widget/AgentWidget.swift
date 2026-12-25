@@ -9,8 +9,6 @@ struct AgentWidgets: WidgetBundle {
 }
 
 struct AgentLiveActivity: Widget {
-    private static let show = URL(string: "agentwatch://show")!
-
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentActivity.self) { context in
             details(context.state).padding(18)
@@ -28,17 +26,13 @@ struct AgentLiveActivity: Widget {
             } compactTrailing: {
                 IslandTrailing(state: state, expanded: false).frame(minWidth: state.reserve ? 84 : 58, alignment: .trailing)
             } minimal: {
-                Image(systemName: state.waiting > 0 ? "hand.raised.fill" : "terminal.fill").foregroundStyle(state.status.color)
+                Image(systemName: state.waiting > 0 ? "hand.raised.fill" : state.failed > 0 ? "exclamationmark.triangle.fill" : "terminal.fill").foregroundStyle(state.status.color)
             }
             // The island's corners are very round, so content has to stay well clear of them.
             .contentMargins(.horizontal, IslandDetails.margin * IslandDetails.scale, for: .expanded)
             .contentMargins(.bottom, 22, for: .expanded)
-            .widgetURL(Self.show)
+            .widgetURL(AppLink.show.url)
         }
-    }
-
-    private static func open(_ row: AgentActivity.Row) -> URL {
-        URL(string: "agentwatch://open")!.appending(queryItems: [.init(name: "session", value: row.id)])
     }
 
     /// What the open island shows below the camera.
@@ -51,13 +45,17 @@ struct AgentLiveActivity: Widget {
                     if request.canAllowHere {
                         Button(intent: DecisionIntent(requestID: request.id, allow: true)) { PillLabel(title: "Allow Once", prominent: true, scale: scale) }
                     } else {
-                        Link(destination: Self.show) { PillLabel(title: "Review…", prominent: true, scale: scale) }
+                        Link(destination: AppLink.show.url) { PillLabel(title: "Review…", prominent: true, scale: scale) }
                     }
                 }
             }
             ForEach(state.sessions.prefix(state.request == nil ? 4 : 1)) { row in
-                Link(destination: Self.open(row)) { IslandRow(row: row, large: state.solo != nil) }
+                Link(destination: AppLink.open(session: row.id).url) { IslandRow(row: row, large: state.solo != nil) }
             }
+            if state.request == nil, state.more(than: state.sessions.count) > 0 {
+                Link(destination: AppLink.show.url) { MoreLabel(count: state.more(than: state.sessions.count), scale: scale) }
+            }
+            if state.canClear { Link(destination: AppLink.clear.url) { PillLabel(title: "Clear Finished", scale: scale) } }
         }
     }
 
@@ -71,17 +69,18 @@ struct AgentLiveActivity: Widget {
                             PillLabel(title: "Allow Once", prominent: true)
                         }
                     } else {
-                        Link(destination: Self.show) { PillLabel(title: "Review…", prominent: true) }
+                        Link(destination: AppLink.show.url) { PillLabel(title: "Review…", prominent: true) }
                     }
                 }
             }
             if let row = state.solo {
-                Link(destination: Self.open(row)) { SoloView(row: row) }
+                Link(destination: AppLink.open(session: row.id).url) { SoloView(row: row) }
             } else {
                 ForEach(state.sessions.prefix(state.request == nil ? 4 : 1)) { row in
-                    Link(destination: Self.open(row)) { SessionRow(row: row) }
+                    Link(destination: AppLink.open(session: row.id).url) { SessionRow(row: row) }
                 }
             }
+            if state.canClear { Link(destination: AppLink.clear.url) { PillLabel(title: "Clear Finished") } }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

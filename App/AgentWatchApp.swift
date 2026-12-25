@@ -1,5 +1,6 @@
 import ServiceManagement
 import SwiftUI
+import os
 
 @main
 struct AgentWatchApp: App {
@@ -19,6 +20,15 @@ struct AgentWatchApp: App {
 final class AppModel {
     let store = SessionStore()
     private(set) var connected = HookInstaller.isInstalled
+    private(set) var outdated = HookInstaller.isOutdated
+    private(set) var update: UpdateCheck.Release?
+    var checksForUpdates = UserDefaults.standard.object(forKey: "checkForUpdates") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(checksForUpdates, forKey: "checkForUpdates")
+            if checksForUpdates { checkForUpdate() } else { update = nil }
+        }
+    }
+    @ObservationIgnored private var nextCheck = Date.distantPast
     private var listenError: String?
     private var settingsError: String?
     private var activityProblem: String?
@@ -28,7 +38,12 @@ final class AppModel {
     @ObservationIgnored private let island = FallbackIsland()
     @ObservationIgnored private let indicator = IndicatorMonitor()
     @ObservationIgnored private let hover = IslandHover()
-    @ObservationIgnored private var restricted = false
+    /// A menu bar hider is on, so macOS draws no Live Activities.
+    private var restricted = false
+    /// Agent Watch's own island is around the camera, where it can cover an app's menus.
+    var coversMenus: Bool { restricted || activityProblem != nil }
+    @ObservationIgnored private let risky = RiskyStart()
+    @ObservationIgnored private var riskyStarted = false
     /// The app whose menus are in the menu bar.
     private(set) var front: (id: String, name: String)?
     var compactInFront = false {
@@ -38,7 +53,7 @@ final class AppModel {
         }
     }
     /// Apple's island can't be pinned open, so while this is on Agent Watch draws the island itself.
-    var keepOpen = UserDefaults.standard.object(forKey: "keepOpen") as? Bool ?? true {
+    var keepOpen = UserDefaults.standard.object(forKey: "keepOpen") as? Bool ?? false {
         didSet {
             UserDefaults.standard.set(keepOpen, forKey: "keepOpen")
             changed(false)
@@ -71,20 +86,27 @@ final class AppModel {
     }
     @ObservationIgnored var review: () -> Void = {}
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var expiry: Timer?
 
     func start() {
         activity.endLeftovers()
         activity.onProblem = { [weak self] in self?.changed(false) }
         DecisionRouter.shared.decide = { [store] id, allow in store.click(id, allow: allow) }
+        island.clearFinished = { [store] in store.clearFinished() }
         island.decide = { [store] id, allow in store.click(id, allow: allow) }
         island.unpin = { [weak self] in self?.keepOpen = false }
         island.open = { [weak self] in self?.open($0) }
         island.review = { [weak self] in self?.review() }
-        MenuBarRestrictionObserve { [weak self] restricted in
-            MainActor.assumeIsolated {
-                self?.restricted = restricted
-                self?.updateIsland()
+        riskyStarted = risky.begin()
+        if riskyStarted {
+            MenuBarRestrictionObserve { [weak self] restricted in
+                MainActor.assumeIsolated {
+                    self?.restricted = restricted
+                    self?.updateIsland()
+                }
+            }
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                self?.survivedStart()
             }
         }
         indicator.onChange = { [weak self] in
@@ -103,14 +125,37 @@ final class AppModel {
         store.onChange = { [weak self] alert in self?.changed(alert) }
         do {
             try HookInstaller.prepare()
+            store.restore(from: HookInstaller.sessions)
             try server.start(path: HookInstaller.socket) { [store] connection, event, pid in
                 MainActor.assumeIsolated { store.handle(event, pid: pid, from: connection) }
             }
         } catch {
             listenError = "Agent Watch can't listen for Claude Code: \(error.localizedDescription)"
         }
-        timer = .scheduledTimer(withTimeInterval: 15, repeats: true) { [store] _ in
-            MainActor.assumeIsolated { store.prune() }
+        timer = .scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.store.prune()
+                self?.checkForUpdate()
+            }
+        }
+    }
+
+    private func survivedStart() {
+        if riskyStarted { risky.survived() }
+        riskyStarted = false
+    }
+
+    private func checkForUpdate() {
+        guard checksForUpdates, Date() > nextCheck else { return }
+        nextCheck = Date() + 86400
+        Task { [weak self] in
+            do {
+                let found = try await UpdateCheck.newer()
+                if let self, checksForUpdates { update = found }
+            } catch {
+                // Probably offline, so try again sooner.
+                self?.nextCheck = Date() + 3600
+            }
         }
     }
 
@@ -122,8 +167,12 @@ final class AppModel {
     }
 
     /// Brings forward the app a session runs in, or this app's window if that can't be found.
+    /// A finished session has then been seen, unless there was nowhere to go.
     func open(_ sessionID: String) {
-        if !SessionOpener.open(pid: store.sessions.first { $0.id == sessionID }?.pid) { review() }
+        guard let session = store.sessions.first(where: { $0.id == sessionID }) else { return review() }
+        let found = !session.ended && SessionOpener.open(pid: session.pid)
+        if !found { review() }
+        if found || session.ended { store.clearFinished(sessionID) }
     }
 
     func connect() { edit { try HookInstaller.install() } }
@@ -131,7 +180,27 @@ final class AppModel {
 
     private func edit(_ work: () throws -> Void) {
         do { try work(); settingsError = nil } catch { settingsError = error.localizedDescription }
+        refreshConnection()
+    }
+
+    private func refreshConnection() {
         connected = HookInstaller.isInstalled
+        outdated = HookInstaller.isOutdated
+    }
+
+    /// For people who set CLAUDE_CONFIG_DIR.
+    func chooseClaudeFolder() {
+        let panel = NSOpenPanel()
+        (panel.canChooseDirectories, panel.canChooseFiles, panel.showsHiddenFiles) = (true, false, true)
+        panel.directoryURL = HookInstaller.settings.deletingLastPathComponent()
+        panel.message = "Choose the folder Claude Code keeps its settings in. That's .claude in your home folder, unless you set CLAUDE_CONFIG_DIR."
+        panel.prompt = "Use Folder"
+        NSApp.activate()
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        HookInstaller.use(folder: folder)
+        settingsError = nil
+        refreshConnection()
+        review()
     }
 
     private func changed(_ alert: Bool) {
@@ -141,12 +210,6 @@ final class AppModel {
         if alert && ours { NSSound(named: "Glass")?.play() }
         if activityProblem != activity.problem { activityProblem = activity.problem }
         updateIsland()
-        expiry?.invalidate()
-        expiry = activity.expires.map { date in
-            .scheduledTimer(withTimeInterval: max(0, date.timeIntervalSinceNow) + 0.1, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.changed(false) }
-            }
-        }
     }
 
     private func updateIsland() {
@@ -158,6 +221,8 @@ final class AppModel {
     private var drawsIsland: Bool { keepOpen || restricted || activity.problem != nil }
 
     func close() async {
+        store.save()
+        survivedStart()
         island.show(nil)
         await activity.close()
     }
@@ -184,19 +249,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
-    /// agentwatch://show opens the window, agentwatch://open?session=ID the app that session runs in.
-    /// A link can never approve anything.
     func application(_ application: NSApplication, open urls: [URL]) {
-        let link = urls.first.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
-        if link?.host == "open", let id = link?.queryItems?.first(where: { $0.name == "session" })?.value {
-            model.open(id)
-        } else {
-            show()
+        switch AppLink(urls.first) {
+        case .open(let id): model.open(id)
+        case .clear:
+            model.store.clearFinished()
+            // Opening a link made this app the active one, so go back to the one before.
+            if window?.isVisible != true { NSApp.hide(nil); NSApp.unhideWithoutActivation() }
+        case .show: show()
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        show()
+        // To run the Allow and Deny buttons, macOS's linkd reopens the app, which nobody should notice.
+        let sender = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value
+        var path = [CChar](repeating: 0, count: 4096)
+        if let sender { proc_pidpath(sender, &path, UInt32(path.count)) }
+        let program = String(cString: path)
+        Logger(subsystem: "local.agentwatch", category: "app").notice("Reopened by \(program, privacy: .public)")
+        if program != "/usr/libexec/linkd" { show() }
         return false
     }
 

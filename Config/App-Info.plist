@@ -4,6 +4,7 @@
 <dict>
 	<key>LSUIElement</key><true/>
 	<key>NSSupportsLiveActivities</key><true/>
+	<key>NSAppleEventsUsageDescription</key><string>Agent Watch asks your terminal to show the tab of the session you clicked.</string>
 	<key>CFBundleURLTypes</key>
 	<array><dict>
 		<key>CFBundleURLName</key><string>local.agentwatch</string>

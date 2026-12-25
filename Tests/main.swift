@@ -31,10 +31,11 @@ func spin(_ seconds: Double = 2, until done: () -> Bool) {
     let end = Date() + seconds
     while !done() && Date() < end { RunLoop.main.run(until: Date() + 0.01) }
 }
-func send(_ event: [String: Any], wait: String = "5") -> (Process, Pipe) {
+func send(_ event: [String: Any], wait: String = "5", from entrypoint: String = "cli") -> (Process, Pipe) {
     let p = Process(), input = Pipe(), output = Pipe()
     p.executableURL = URL(filePath: hook); p.arguments = [wait]
     p.standardInput = input; p.standardOutput = output
+    p.environment = ProcessInfo.processInfo.environment.merging(["CLAUDE_CODE_ENTRYPOINT": entrypoint]) { $1 }
     try! p.run()
     input.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject: event))
     try! input.fileHandleForWriting.close()
@@ -120,17 +121,31 @@ MainActor.assumeIsolated {
             let (p, _) = send(["session_id": id, "cwd": "/tmp/shop", "hook_event_name": name])
             spin { !p.isRunning }
         }
-        @MainActor func shown(_ later: TimeInterval) -> [String] {
-            store.recent(at: Date() + later).map(\.id).filter { ["idle", "over", "busy"].contains($0) }
-        }
+        @MainActor func shown() -> [String] { store.listed.map(\.id).filter { ["idle", "over", "late", "busy"].contains($0) } }
         tell("idle", "SessionStart")
         check("an unused session isn't listed", !store.sessions.contains { $0.id == "idle" })
         tell("over", "UserPromptSubmit"); tell("over", "Stop"); tell("busy", "UserPromptSubmit")
         spin(0.2) { false }
-        check("a session that just finished stays in the island", shown(0) == ["busy", "over"])
-        check("then it goes, even while another works", shown(SessionStore.linger + 1) == ["busy"])
+        check("a finished session stays in the island, above busy ones", shown() == ["over", "busy"])
+        store.prune()
+        check("and isn't taken out by time passing", shown() == ["over", "busy"])
+        tell("late", "UserPromptSubmit"); tell("late", "Stop")
+        spin(0.2) { false }
+        check("the last to finish comes first", shown() == ["late", "over", "busy"])
+        store.clearFinished("busy")
+        check("going to a busy session keeps it", shown() == ["late", "over", "busy"])
+        store.clearFinished("over")
+        check("going to a finished one takes only that one out", shown() == ["late", "busy"])
+        tell("over", "UserPromptSubmit"); tell("over", "Stop")
+        spin(0.2) { false }
+        check("it's back after finishing again", shown() == ["over", "late", "busy"])
+        store.clearFinished()
+        check("clearing takes out every finished one", shown() == ["busy"])
+        tell("over", "UserPromptSubmit"); tell("over", "Interrupt")
+        spin(0.2) { false }
+        check("one you interrupted isn't listed", shown() == ["busy"])
         check("the full list keeps every open session", ["over", "busy"].allSatisfy { id in store.sorted.contains { $0.id == id } })
-        ["idle", "over", "busy"].forEach { tell($0, "SessionEnd") }
+        ["idle", "over", "late", "busy"].forEach { tell($0, "SessionEnd") }
         spin(0.2) { false }
     }
     do {
@@ -150,6 +165,103 @@ MainActor.assumeIsolated {
         check("ended sessions disappear", !store.sessions.contains { $0.id == "a" })
     }
 }
+
+MainActor.assumeIsolated {
+    @MainActor func tell(_ id: String, _ name: String, _ more: [String: Any] = [:], from entrypoint: String = "cli") {
+        let (p, _) = send(["session_id": id, "cwd": "/tmp/\(id)", "hook_event_name": name].merging(more) { $1 }, from: entrypoint)
+        spin { !p.isRunning }
+        spin(0.05) { false }
+    }
+    @MainActor func row(_ id: String) -> AgentActivity.Row? { store.listed.first { $0.id == id }.map(store.row) }
+    @MainActor func forget(_ ids: String...) { ids.forEach { tell($0, "SessionEnd") } }
+
+    tell("err", "UserPromptSubmit"); tell("err", "StopFailure", ["error": "rate_limit", "last_assistant_message": "API Error: Rate limit reached"])
+    check("an error isn't shown as finished", row("err")?.status == .failed && row("err")?.detail.hasSuffix("· Rate limit reached") == true)
+    tell("fine", "UserPromptSubmit"); tell("fine", "Stop")
+    check("failed ones come before finished ones", store.listed.map(\.id).filter { ["err", "fine"].contains($0) } == ["err", "fine"])
+    forget("fine")
+    store.clearFinished("err")
+    check("and goes once you've seen it", row("err") == nil)
+
+    tell("bg", "UserPromptSubmit"); tell("bg", "Stop", ["background_tasks": [["type": "subagent"], ["type": "subagent"]]])
+    check("waiting for its own agents isn't finished", row("bg")?.status == .working && row("bg")?.detail == "Waiting for 2 agents")
+    tell("bg", "Stop", ["background_tasks": [["type": "shell"]]])
+    check("a command that goes on is mentioned", row("bg")?.status == .done && row("bg")?.detail.hasSuffix("· 1 task running") == true)
+    store.clearFinished("bg"); tell("bg", "Stop", ["background_tasks": []])
+    check("and it's news again when that is over", row("bg")?.status == .done)
+
+    tell("first", "Stop")
+    check("an unknown session that finishes is listed", row("first")?.status == .done)
+    tell("form", "UserPromptSubmit"); tell("form", "Elicitation")
+    check("a form waits for you", row("form")?.status == .question)
+    tell("form", "ElicitationResult")
+    check("until it's filled in", row("form")?.status == .working)
+    tell("form", "Notification", ["notification_type": "idle_prompt"])
+    check("other notifications change nothing", row("form")?.status == .working)
+    tell("form", "Notification", ["notification_type": "permission_prompt"])
+    check("a prompt no other hook reports is noticed", row("form")?.status == .question)
+    forget("err", "bg", "first", "form")
+
+    tell("script", "UserPromptSubmit", from: "sdk-cli")
+    let asked = Date(), (p, out) = send(ask("Bash", ["command": "ls"], session: "script"), from: "sdk-cli")
+    spin { !p.isRunning }
+    check("a script's request isn't held up", Date().timeIntervalSince(asked) < 1.5 && text(out).isEmpty && store.requests.isEmpty)
+    tell("script", "Stop", from: "sdk-cli"); tell("script", "SessionEnd", from: "sdk-cli")
+    check("a script's short run leaves nothing behind", row("script") == nil)
+
+    // Restarting: `old` finished, `busy` works, `late` was busy too long ago to be sure.
+    let kept = work.appending(path: "sessions.json"), me = ProcessInfo.processInfo.processIdentifier
+    @MainActor func session(_ id: String, _ status: AgentActivity.Status, pid: Int32 = me) -> Session {
+        var s = Session(id: id, folder: "/tmp/\(id)")
+        (s.status, s.pid, s.born, s.until) = (status, pid, SessionOpener.started(pid), status.isOver ? Date() : nil)
+        return s
+    }
+    var recycled = session("recycled", .done); recycled.born = Date(timeIntervalSince1970: 1)
+    var run = session("run", .done, pid: 99999999); run.ended = true
+    let before = [session("old", .done), session("busy", .working), session("asking", .waiting), session("gone", .done, pid: 99999999), recycled, run]
+    try! JSONEncoder().encode(before).write(to: kept)
+    let again = SessionStore()
+    again.restore(from: kept)
+    check("a restart keeps open sessions", Set(again.listed.map(\.id)) == ["old", "busy", "asking", "run"])
+    check("and what waited for an answer still does, in the terminal", again.sessions.first { $0.id == "asking" }?.status == .question)
+    again.clearFinished()
+    check("an ended run is forgotten once seen", !again.sessions.contains { $0.id == "run" } && again.sessions.contains { $0.id == "old" })
+    again.save()
+    let third = SessionStore()
+    third.restore(from: kept)
+    check("what you've seen stays out after a restart", !third.listed.contains { $0.id == "old" } && third.sessions.contains { $0.id == "old" })
+    let later = SessionStore()
+    later.restore(from: kept, now: Date() + 600)
+    check("much later, a busy one isn't believed", !later.sessions.contains { $0.id == "busy" } && later.sessions.contains { $0.id == "old" })
+    check("only you can read the saved sessions", ((try? FileManager.default.attributesOfItem(atPath: kept.path)[.posixPermissions]) as? Int) == 0o600)
+
+    func rows(_ busy: Int, _ done: Int) -> [AgentActivity.Row] {
+        (0..<done).map { .init(id: "d\($0)", name: "", status: .done, detail: "", symbol: "", since: Date()) }
+            + (0..<busy).map { .init(id: "b\($0)", name: "", status: .working, detail: "", symbol: "", since: Date()) }
+    }
+    check("finished sessions leave room for a busy one", SessionStore.pick(rows(2, 6)).map(\.id) == ["d0", "d1", "d2", "b0"])
+    check("and busy ones fill what's left", SessionStore.pick(rows(5, 1)).map(\.id) == ["d0", "b0", "b1", "b2"])
+    var state = AgentActivity.ContentState(sessions: SessionStore.pick(rows(2, 6)), total: 8, waiting: 0, working: 2)
+    check("the rest are counted", state.more(than: 4) == 4 && state.kinds == 2)
+    state.request = .init(id: "", project: "shop", title: "Run a command", symbol: "terminal", text: "ls", canAllowHere: true)
+    let short = IslandDetails.height(state)
+    state.request?.text = String(repeating: "npm test -- a ", count: 10)
+    check("a long command makes the island taller", IslandDetails.height(state) > short + 30)
+
+    let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+    check("times on other days say so", Session.time(noon, now: noon) != Session.time(noon, now: noon + 86400)
+          && Session.time(noon, now: noon + 86400).hasPrefix("Yesterday") && !Session.time(noon, now: noon + 3 * 86400).hasPrefix("Yesterday"))
+}
+
+for link in [AppLink.show, .clear, .open(session: "a b&c=1/é")] { check("a link survives the trip: \(link)", AppLink(link.url) == link) }
+check("an unknown link only opens the window", AppLink(URL(string: "agentwatch://allow?request=1")) == .show)
+
+check("versions compare by number", UpdateCheck.isNewer("1.0.10", than: "1.0.9") && UpdateCheck.isNewer("1.1", than: "1.0.9")
+      && !UpdateCheck.isNewer("1.0", than: "1.0.0") && !UpdateCheck.isNewer("1.0.2", than: "1.0.3") && !UpdateCheck.isNewer("beta", than: "1.0"))
+func release(_ page: String) -> UpdateCheck.Release? {
+    UpdateCheck.release(in: Data(#"{"tag_name":"v9.0","html_url":"\#(page)"}"#.utf8), newerThan: "1.0")
+}
+check("an update only leads to GitHub", release("https://github.com/a/b")?.version == "9.0" && release("https://example.com/") == nil && release("file:///tmp/x") == nil)
 
 func inline(_ tool: String, _ input: [String: Any]) -> Bool { ToolSummary(tool: tool, input: input).canAllowInline }
 check("short command can be allowed in the island", inline("Bash", ["command": "npm test -- payments"]))
@@ -194,6 +306,14 @@ try HookInstaller.install()
 check("installing twice changes nothing", read() == once)
 try HookInstaller.uninstall()
 check("uninstall restores the file, order included", compact(read()) == compact(original) && !HookInstaller.isInstalled)
+try Data(#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\#(HookInstaller.script.path(percentEncoded: false))"}]}]}}"#.utf8).write(to: settings)
+check("an earlier version's connection can be updated", HookInstaller.isOutdated && !HookInstaller.isInstalled)
+try HookInstaller.install()
+check("which completes it", HookInstaller.isInstalled && !HookInstaller.isOutdated)
+try Data(original.utf8).write(to: settings)
+try HookInstaller.install(); try HookInstaller.install(); try HookInstaller.uninstall()
+check("the backup is the file from before connecting", (try? String(contentsOf: work.appending(path: "settings.json.agent-watch-backup"), encoding: .utf8)) == original)
+check("another settings folder can be used", HookInstaller.settings(in: "/tmp/other").path == "/tmp/other/settings.json" || HookInstaller.settings(in: "/tmp/other").path == "/private/tmp/other/settings.json")
 func mode(_ url: URL) -> Int { (try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) ?? 0 }
 let odd = #"{"hooks":{"Stop":[{"matcher":""}]}}"#
 try Data(odd.utf8).write(to: settings)
@@ -255,6 +375,13 @@ check("it stays open on the card, and through a slip off the edge", look(6, isla
 check("it closes once the pointer has gone", !look(6.8, island: false, card: false))
 check("a click is left to macOS until the pointer has gone", !look(7) && look(7.2) && !look(7.3, pressed: true) && !look(9)
       && !look(9.1, island: false, card: false) && !look(9.2) && look(9.4))
+
+let risky = RiskyStart(defaults: choices, system: "test")
+check("a start that crashed is tried once more, then left out", risky.begin() && risky.begin() && !risky.begin())
+check("until macOS changes", RiskyStart(defaults: choices, system: "next").begin())
+RiskyStart(defaults: choices, system: "next").survived()
+check("surviving resets it", risky.begin())
+choices.removePersistentDomain(forName: "local.agentwatch.tests")
 
 print(failures == 0 ? "All passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

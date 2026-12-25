@@ -11,9 +11,14 @@ struct ContentView: View {
                 Spacer()
                 Menu {
                     Toggle("Keep Island Open", isOn: Bindable(model).keepOpen)
-                    if let front = model.front { Toggle("Only a Ring in \(front.name)", isOn: Bindable(model).compactInFront) }
+                    if model.coversMenus, let front = model.front { Toggle("Only a Ring in \(front.name)", isOn: Bindable(model).compactInFront) }
                     Toggle("Open at Login", isOn: Bindable(model).openAtLogin)
+                    Toggle("Check for Updates", isOn: Bindable(model).checksForUpdates)
+                    Button("Claude Settings Folder…") { model.chooseClaudeFolder() }
                     Divider()
+                    if model.store.listed.contains(where: { $0.status.isOver }) {
+                        Button("Clear Finished from Island") { model.store.clearFinished() }
+                    }
                     if model.connected { Button("Disconnect Claude Code") { model.disconnect() } }
                     Button("Quit Agent Watch") { NSApp.terminate(nil) }
                 } label: {
@@ -21,6 +26,12 @@ struct ContentView: View {
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("Options")
+            }
+
+            if let update = model.update {
+                Link(destination: update.page) {
+                    Label("Version \(update.version) is available", systemImage: "arrow.down.circle.fill").font(.system(size: 12, weight: .medium))
+                }
             }
 
             ForEach(model.store.requests) { RequestCard(request: $0, store: model.store) }
@@ -47,24 +58,25 @@ struct ContentView: View {
         .padding(14)
         .frame(width: 340)
         .onAppear { model.refreshLogin() }
-        .alert("Add hooks to Claude Code?", isPresented: $confirmingConnect) {
-            Button("Add Hooks") { model.connect() }
+        .alert(model.outdated ? "Update the hooks in Claude Code?" : "Add hooks to Claude Code?", isPresented: $confirmingConnect) {
+            Button(model.outdated ? "Update Hooks" : "Add Hooks") { model.connect() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This edits ~/.claude/settings.json and saves a backup beside it. Sessions you start from now on will report to Agent Watch.")
+            Text(model.outdated ? "This version also notices forms and network prompts. It edits \(HookInstaller.settingsName), for sessions you start from now on."
+                 : "This edits \(HookInstaller.settingsName) and saves a backup beside it. Sessions you start from now on will report to Agent Watch.")
         }
     }
 
     private var connect: some View {
-        Button { confirmingConnect = true } label: { PillLabel(title: "Connect Claude Code", prominent: true) }
+        Button { confirmingConnect = true } label: { PillLabel(title: model.outdated ? "Update Connection" : "Connect Claude Code", prominent: true) }
             .buttonStyle(PressStyle())
     }
 
     private var empty: some View {
         VStack(spacing: 6) {
             StatusTile(symbol: "terminal.fill", status: .working, size: 44).padding(.bottom, 4)
-            Text("No agents running").font(.system(size: 14, weight: .semibold))
-            Text(model.connected ? "Start Claude Code in a terminal and it will show up here."
+            Text("No Claude Code sessions").font(.system(size: 14, weight: .semibold))
+            Text(model.connected ? "Start Claude Code on this Mac and it will show up here."
                                  : "Connect Claude Code to see your sessions here.")
                 .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)

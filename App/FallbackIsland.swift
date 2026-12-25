@@ -8,6 +8,7 @@ final class FallbackIsland {
     var decide: (String, Bool) -> Void = { _, _ in }
     var review: () -> Void = {}
     var open: (String) -> Void = { _ in }
+    var clearFinished: () -> Void = {}
     /// Called when the pinned island is clicked shut.
     var unpin: () -> Void = {}
     private var pinned = false
@@ -76,6 +77,7 @@ final class FallbackIsland {
         }
         model.open = { [weak self] in self?.open($0) }
         model.review = { [weak self] in self?.review() }
+        model.clearFinished = { [weak self] in self?.clearFinished() }
         observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.layout() }
@@ -265,6 +267,7 @@ final class IslandModel {
     @ObservationIgnored var decide: (String, Bool) -> Void = { _, _ in }
     @ObservationIgnored var review: () -> Void = {}
     @ObservationIgnored var open: (String) -> Void = { _ in }
+    @ObservationIgnored var clearFinished: () -> Void = {}
 }
 
 private struct IslandStage: View {
@@ -286,10 +289,10 @@ struct IslandShape: View {
     private func closedWidth(_ state: AgentActivity.ContentState) -> CGFloat {
         let hours = state.waiting == 0 && (state.workingSince?.timeIntervalSinceNow ?? 0) < -3500
         if model.ring { return model.gap + 4.5 }
-        if clear > 0 { return clear + (hours ? 146 : 110) }
+        if clear > 0 { return clear + (hours ? 146 : 110) + CGFloat(max(0, state.kinds - 1)) * 44 }
         // Nothing to wrap around: just the icon, the count and the time, close together.
-        let trailing: CGFloat = state.waiting > 1 ? 32 : state.status != .working ? 18 : hours ? 56 : 38
-        return 26 + 18 + (state.total > 1 ? 20 : 0) + 12 + trailing
+        let trailing: CGFloat = state.waiting > 1 ? 32 : state.waiting == 1 || state.working == 0 ? 18 : hours ? 56 : 38
+        return 26 + 18 + (state.total > 1 ? 20 : 0) + CGFloat(max(0, state.kinds - 1)) * 26 + 12 + trailing
     }
 
     var body: some View {
@@ -350,6 +353,10 @@ struct IslandShape: View {
                     Button { model.open(row.id) } label: { SessionRow(row: row).contentShape(.rect) }.buttonStyle(PressStyle())
                 }
             }
+            if state.request == nil, state.more(than: state.sessions.count) > 0 {
+                Button { model.review() } label: { MoreLabel(count: state.more(than: state.sessions.count)) }.buttonStyle(PressStyle())
+            }
+            if state.canClear { Button(action: model.clearFinished) { PillLabel(title: "Clear Finished") }.buttonStyle(PressStyle()) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -44,11 +44,12 @@ final class HookConnection: @unchecked Sendable {
         guard let length = Int(headers["content-length"] ?? ""), length >= 0 else { return finish() }
         guard buffer.count - end.upperBound >= length else { return }
         let body = buffer[end.upperBound..<(end.upperBound + length)]
-        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return finish() }
+        guard var json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return finish() }
         delivered = true
         buffer = Data()
         let pid = Int32(headers["x-claude-pid"] ?? "")
-        DispatchQueue.main.async { onRequest(self, json, pid) }
+        json["entrypoint"] = headers["x-claude-entrypoint"]
+        DispatchQueue.main.async { [json] in onRequest(self, json, pid) }
     }
 
     /// An empty body means "no decision": Claude Code carries on as if the hook weren't there.

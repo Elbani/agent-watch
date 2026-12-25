@@ -89,7 +89,7 @@ struct Clock: View {
     var body: some View {
         if row.status == .working {
             Elapsed(since: row.since, size: size)
-        } else if let until = row.until {
+        } else if let until = row.until, until.timeIntervalSince(row.since) >= 1 {
             let took = Duration.seconds(max(0, until.timeIntervalSince(row.since).rounded()))
             Text(took.formatted(.time(pattern: took >= .seconds(3600) ? .hourMinuteSecond : .minuteSecond)))
                 .font(.system(size: size, weight: .medium).monospacedDigit()).lineLimit(1)
@@ -174,10 +174,16 @@ struct IslandLeading: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: "terminal.fill").foregroundStyle(state.status.color)
-            if expanded { Text(state.solo == nil ? "Agents" : "Agent").foregroundStyle(.secondary) } else if state.total > 1 { Text("\(state.total)") }
+            if expanded { Text(state.solo == nil ? "Agents" : "Agent").foregroundStyle(.secondary) } else if state.kinds > 1 {
+                if state.total > state.ended { Text("\(state.total - state.ended)") }
+                if state.failed > 0 { HStack(spacing: 2) { Image(systemName: "exclamationmark"); Text("\(state.failed)") }.foregroundStyle(.red) }
+                if state.finished > 0 { HStack(spacing: 2) { Image(systemName: "checkmark"); Text("\(state.finished)") }.foregroundStyle(.green) }
+            } else if state.total > 1 { Text("\(state.total)") }
         }
         .font(.system(size: size, weight: .semibold)).lineLimit(1)
-        .accessibilityElement(children: .ignore).accessibilityLabel(state.count)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([state.count, state.finished > 0 ? "\(state.finished) finished" : nil, state.failed > 0 ? "\(state.failed) stopped by an error" : nil]
+            .compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -199,13 +205,15 @@ struct IslandTrailing: View {
                 .foregroundStyle(.orange)
             } else if let since = state.workingSince {
                 Elapsed(since: since, size: size).foregroundStyle(.blue)
+            } else if state.failed > 0 {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
             } else {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             }
         }
         .font(.system(size: size, weight: .semibold)).lineLimit(1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(state.waiting > 0 ? state.headline : state.status == .working ? "Working" : "Done")
+        .accessibilityLabel(state.headline)
     }
 }
 
@@ -217,9 +225,27 @@ enum IslandDetails {
     static let margin: CGFloat = 22
 
     @MainActor static func height(_ state: AgentActivity.ContentState) -> CGFloat {
-        if state.solo != nil { return 118 }
+        let button: CGFloat = state.canClear ? 44 : 0
+        if state.solo != nil { return 118 + button }
         let rows = min(state.sessions.count, state.request == nil ? 4 : 1)
-        return 60 + CGFloat(rows) * 52 + (state.request == nil ? 0 : 125)
+        let more: CGFloat = state.request == nil && state.more(than: rows) > 0 ? 28 : 0
+        return 60 + CGFloat(rows) * 52 + (state.request.map(height) ?? 0) + more + button
+    }
+
+    /// A command can take several lines.
+    @MainActor static func height(_ request: AgentActivity.Request) -> CGFloat {
+        let view = RequestView(request: request, scale: scale) { PillLabel(title: "Deny", scale: scale) }.frame(width: (width - 2 * margin) * scale)
+        return (NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1000, height: 5000)).height + 14 * scale) / scale
+    }
+}
+
+/// Stands for the sessions there's no room for.
+struct MoreLabel: View {
+    let count: Int
+    var scale: CGFloat = 1
+    var body: some View {
+        Text("\(count) more…").font(.system(size: 12 * scale, weight: .medium)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity).contentShape(.rect)
     }
 }
 

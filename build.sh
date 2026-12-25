@@ -1,6 +1,7 @@
 #!/bin/bash
 # ./build.sh            build "build/Agent Watch.app"
-# ./build.sh install    build, copy to /Applications and open
+# ./build.sh install    build, copy to /Applications and open. Signed if there's a "Developer ID Application"
+#                       certificate, because macOS ignores the island's Allow and Deny buttons without one.
 # ./build.sh release    build, sign with Developer ID, have Apple notarize it, and make a .dmg
 #                       (needs a "Developer ID Application" certificate, and NOTARY_PROFILE set to the name of
 #                       a login saved with "xcrun notarytool store-credentials")
@@ -10,6 +11,9 @@ APP="build/Agent Watch.app"
 WIDGET="Contents/PlugIns/AgentWatchIsland.appex"
 IDENTITY="Developer ID Application"
 if [[ "${1:-}" == release ]]; then : "${NOTARY_PROFILE:?Set it to the name of your saved notarytool login}"; fi
+
+# Nothing gets installed or released with failing tests.
+if [[ -n "${1:-}" ]]; then ./test.sh > build/test.log || { grep -v "^ok" build/test.log; exit 1; }; fi
 
 xcodebuild -project AgentWatch.xcodeproj -target AgentWatch -configuration Release -quiet \
     SYMROOT="$PWD/build/products" OBJROOT="$PWD/build/objects" CURRENT_PROJECT_VERSION="$(date +%Y%m%d%H%M%S)" build
@@ -31,12 +35,16 @@ notarize() { # <file to upload> <file to attach the approval to>
     xcrun stapler staple "$2"
 }
 
+sign_app() {
+    sign --options runtime --entitlements Config/Widget.entitlements "$APP/$WIDGET"
+    sign --options runtime --entitlements Config/App.entitlements "$APP"
+    codesign --verify --deep --strict "$APP"
+}
+
 if [[ "${1:-}" == release ]]; then
     # Debug info holds the paths of the folder it was built in.
     strip -S "$APP/Contents/MacOS/Agent Watch" "$APP/$WIDGET/Contents/MacOS/AgentWatchIsland"
-    sign --options runtime --entitlements Config/Widget.entitlements "$APP/$WIDGET"
-    sign --options runtime "$APP"
-    codesign --verify --deep --strict "$APP"
+    sign_app
     VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")
     DMG="build/Agent-Watch-$VERSION.dmg"
     # The app is approved on its own first, so it also opens offline once copied out of the .dmg.
@@ -54,6 +62,8 @@ if [[ "${1:-}" == release ]]; then
 fi
 
 if [[ "${1:-}" == install ]]; then
+    if security find-identity -v -p codesigning | grep -q "$IDENTITY"; then sign_app
+    else echo "No $IDENTITY certificate: Allow and Deny won't work in macOS's own island."; fi
     pkill -x "Agent Watch" || true
     rm -rf "/Applications/Agent Watch.app"
     ditto "$APP" "/Applications/Agent Watch.app"

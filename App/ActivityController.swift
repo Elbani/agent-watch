@@ -4,7 +4,7 @@ import Foundation
 import os
 
 /// Keeps one Live Activity in step with the store. It appears when an agent starts working
-/// and goes away shortly after the last one finishes.
+/// and goes away once you've seen that the last one finished.
 @MainActor
 final class ActivityController {
     private let log = Logger(subsystem: "local.agentwatch", category: "activity")
@@ -12,8 +12,6 @@ final class ActivityController {
     private var last: AgentActivity.ContentState?
     private var chain: Task<Void, Never>?
     private var closing = false
-    /// When the next finished session should leave the island.
-    private(set) var expires: Date?
     private(set) var problem: String?
     /// Called when a problem turns up between two updates.
     var onProblem: () -> Void = {}
@@ -30,8 +28,7 @@ final class ActivityController {
 
     func sync(_ store: SessionStore, alert: Bool, reserve: Bool) {
         guard !closing else { return }
-        let sessions = store.recent()
-        expires = sessions.filter { $0.status == .done }.compactMap(\.until).min()?.addingTimeInterval(SessionStore.linger)
+        let sessions = store.listed
         guard !sessions.isEmpty else {
             current = nil
             return end()
@@ -166,10 +163,12 @@ final class ActivityController {
     private static func state(_ rows: [AgentActivity.Row], _ first: PermissionRequest?) -> AgentActivity.ContentState {
         let app = rows.first { $0.id == first?.sessionID }?.app
         return .init(
-            sessions: Array(rows.filter { $0.id != first?.sessionID }.prefix(4)),
+            sessions: SessionStore.pick(rows.filter { $0.id != first?.sessionID }),
             total: rows.count,
             waiting: rows.filter { $0.status == .waiting || $0.status == .question }.count,
             working: rows.filter { $0.status == .working }.count,
+            workingSince: rows.filter { $0.status == .working }.map(\.since).min(),
+            failed: rows.filter { $0.status == .failed }.count,
             request: first.map {
                 .init(id: $0.id, project: String($0.project.prefix(40)), title: String($0.summary.title.prefix(80)), symbol: $0.summary.symbol, app: app,
                       text: String($0.summary.preview.prefix(ToolSummary.inlineLimit)), canAllowHere: $0.summary.canAllowInline)

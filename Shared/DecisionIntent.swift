@@ -1,6 +1,7 @@
 import AppIntents
 
-/// The Allow and Deny buttons. The system runs this in the app's process, not the widget's.
+/// The Allow and Deny buttons. The system runs this in the app's process, not the widget's,
+/// and only if the app is signed with a Developer ID or another certificate that has a team.
 struct DecisionIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Answer a permission request"
     static let isDiscoverable = false
@@ -24,5 +25,6 @@ struct DecisionIntent: LiveActivityIntent {
 final class DecisionRouter {
     static let shared = DecisionRouter()
     /// Set by the app at launch. It stays empty in the widget process, where a decision does nothing.
-    var decide: (String, Bool) -> Void = { _, _ in }
+    /// Marked as main-actor itself. Otherwise the intent would run it on a background thread.
+    var decide: @MainActor (String, Bool) -> Void = { _, _ in }
 }
