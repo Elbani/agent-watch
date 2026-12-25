@@ -44,8 +44,8 @@ cd agent-watch
 
 ## Use
 
-- **Hover over the island** to open it. Click a session to go to its app. On a monitor, with the lid closed, macOS puts the
-  island beside the menu bar icons, and it opens as a card below.
+- **Hover over the island** to open it. Click a session to go to its app. On a monitor with the lid closed, and
+  on Macs with a notch, macOS puts the island beside the menu bar icons, and it opens as a card below.
 - **Click the menu bar icon** for every open session. It turns into a raised hand when an agent needs you.
 - **Open at Login** and **Keep Island Open** are in the ⋯ menu there. Clicking the empty space in the card that
   **Keep Island Open** shows turns it off again.
@@ -69,7 +69,8 @@ cd agent-watch
   title a finished session shows. In tmux, a click only opens Agent Watch's window.
 - **Finished, but not done:** if Claude waits for its own agents, it still counts as working. If it leaves a command
   running, such as a development server, it counts as finished and the island mentions the task.
-- **Macs without a Dynamic Island** should show the Live Activity in the menu bar. That hasn't been tested.
+- **Macs without a Dynamic Island** should show the Live Activity in the menu bar, and open it on hover. That has only been
+  tested on a monitor, not on a Mac with a notch.
 - **Menu bar hiders:** while one such as [Menu Drawer](https://github.com/Elbani/menu-drawer) is hiding icons, macOS
   doesn't draw any Live Activity. Agent Watch notices and draws its own island in the same place until the real one is
   back. It fades out when you use the menu bar. In apps with many menus, such as IntelliJ IDEA and Xcode, it's only a

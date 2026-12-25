@@ -1,5 +1,5 @@
 // Run with ./test.sh. Exercises the real server, hook script and installer, without the UI.
-import Foundation
+import AppKit
 
 setvbuf(stdout, nil, _IONBF, 0)
 let work = URL(filePath: CommandLine.arguments[1])
@@ -380,6 +380,8 @@ let beside = NSRect(x: 1148, y: 1050, width: 16, height: 30)
 check("on a monitor, the island is to the left of the marker", IslandMarker.island(marker: beside, learned: nil) == NSRect(x: 1032.5, y: 1050, width: 108, height: 30))
 check("or where a card has shown it to be", IslandMarker.island(marker: beside, learned: -120).midX == 1028)
 check("the marker only moves if the island was elsewhere", !IslandMarker.isElsewhere(-61.5) && !IslandMarker.isElsewhere(-66) && IslandMarker.isElsewhere(-136))
+check("a small camera cutout is an island", NSScreen.isIsland(cutout: 59, width: 1512) && NSScreen.isIsland(cutout: 78, width: 2000))
+check("a notch or none isn't, at any scale", !NSScreen.isIsland(cutout: 185, width: 1512) && !NSScreen.isIsland(cutout: 125, width: 1024) && !NSScreen.isIsland(cutout: 0, width: 1920))
 var sound = SoundStart()
 check("a short sound isn't something playing", !sound.look(playing: true, at: shown) && !sound.look(playing: true, at: shown + 2) && !sound.look(playing: false, at: shown + 3) && !sound.look(playing: true, at: shown + 4))
 check("a longer one is, once", sound.look(playing: true, at: shown + 7.5) && !sound.look(playing: true, at: shown + 9))

@@ -49,14 +49,13 @@ final class IslandHover {
 
     private func look() {
         let point = pointer(), onIsland: Bool, onCard: Bool
-        if let screen = NSScreen.screens.first(where: { $0.auxiliaryTopLeftArea != nil }),
-           let before = screen.auxiliaryTopLeftArea, let after = screen.auxiliaryTopRightArea {
+        if let (screen, middle) = NSScreen.withIsland {
             marker.remove()
-            let x = point.x - (before.maxX + after.minX) / 2, down = screen.frame.maxY - point.y
+            let x = point.x - middle, down = screen.frame.maxY - point.y
             onIsland = down >= 0 && down < 41 && x >= -108 && x <= (indicator ? 124 : 108)
             onCard = down >= 0 && down < height + 10 && abs(x) <= IslandDetails.width / 2 + 5
         } else {
-            // The lid is closed, or this Mac has no camera cutout. The island is then among the menu bar icons.
+            // The lid is closed, or this Mac has a notch or no cutout at all. The island is then among the menu bar icons.
             if let opened, Date().timeIntervalSince(opened) > 0.5 { marker.learn() }
             // Now Playing appears in the island's place. Moving away from there would close a card that was opened with a click.
             if opened == nil, !rest.blocked, !asking, Date().timeIntervalSince(listened) > 1 {
@@ -85,6 +84,21 @@ final class IslandHover {
     }
 }
 
+extension NSScreen {
+    /// The screen macOS draws its island on, around the camera, and the middle of it.
+    static var withIsland: (NSScreen, CGFloat)? {
+        for screen in screens {
+            guard let before = screen.auxiliaryTopLeftArea, let after = screen.auxiliaryTopRightArea,
+                  isIsland(cutout: after.minX - before.maxX, width: screen.frame.width) else { continue }
+            return (screen, (before.maxX + after.minX) / 2)
+        }
+        return nil
+    }
+
+    /// The camera takes up about 4% of the screen's width where there's an island, and a notch about 12%.
+    nonisolated static func isIsland(cutout: CGFloat, width: CGFloat) -> Bool { cutout > 0 && cutout < width * 0.08 }
+}
+
 /// Notices when something has been playing for a while, unlike the short sounds of alerts.
 struct SoundStart {
     private var since: Date?
@@ -111,7 +125,7 @@ struct SoundStart {
     }
 }
 
-/// Finds macOS's island on a screen without a camera cutout. There it's a menu bar item, to the left of all icons, and
+/// Finds macOS's island on a screen where it isn't around the camera. There it's a menu bar item, to the left of all icons, and
 /// macOS doesn't say where. An app can see its own icons though, so an invisible one is put beside the island.
 @MainActor
 final class IslandMarker {
